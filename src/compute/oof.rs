@@ -356,6 +356,7 @@ pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId
     let reversed = output.scrollable_overflow_rect.is_reversed();
     #[cfg(not(feature = "content_size"))]
     let reversed = Point { x: false, y: false };
+    let hoisted = tree.layout_scratch().map_or_else(Vec::new, |scratch| scratch.hoisted_ids.take());
     let result = compute_oof_layout_for_area_with_origin(
         tree,
         node_id,
@@ -364,6 +365,7 @@ pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId
         direction,
         claims,
         reversed,
+        hoisted,
     );
     // Always record the hoisted child list (even when empty) so that lists recorded by previous
     // layout runs do not persist
@@ -380,6 +382,9 @@ pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId
             reversed,
             overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
         );
+    }
+    if let Some(scratch) = tree.layout_scratch() {
+        scratch.hoisted_ids.recycle(result.hoisted);
     }
 }
 
@@ -419,6 +424,7 @@ pub fn compute_oof_layout_for_area(
         direction,
         claims,
         Point { x: direction.is_rtl(), y: false },
+        Vec::new(),
     )
 }
 
@@ -432,10 +438,10 @@ fn compute_oof_layout_for_area_with_origin(
     direction: Direction,
     claims: ContainingBlockClaims,
     reversed: Point<bool>,
+    mut hoisted: Vec<NodeId>,
 ) -> OofLayoutResult {
     let overflow = tree.get_core_container_style(geometry_owner).overflow();
 
-    let mut hoisted = Vec::new();
     let mut unclaimed = OofCandidates::new();
     let scrollable_overflow_rect = perform_oof_layout(
         tree,
@@ -818,7 +824,7 @@ pub(crate) fn perform_oof_layout(
     // Split the candidate list into an initial work list of claimed candidates and the unclaimed
     // remainder. Further claimed candidates surfaced while laying out a claimed box are appended
     // to the work list (Blink-style re-sweep).
-    let mut worklist: Vec<OofCandidate> = Vec::new();
+    let mut worklist = tree.layout_scratch().map_or_else(Vec::new, |scratch| scratch.oof_work.take());
     for candidate in candidates {
         if claims.for_position(candidate.position) {
             worklist.push(*candidate);
@@ -887,6 +893,9 @@ pub(crate) fn perform_oof_layout(
         }
     }
 
+    if let Some(scratch) = tree.layout_scratch() {
+        scratch.oof_work.recycle(worklist);
+    }
     absolute_overflow_rect
 }
 

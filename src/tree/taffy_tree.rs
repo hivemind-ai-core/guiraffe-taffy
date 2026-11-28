@@ -168,6 +168,9 @@ pub struct TaffyTree<NodeContext = ()> {
 
     /// Layout mode configuration
     config: TaffyConfig,
+
+    /// Scratch reused across layout passes, including after clear.
+    scratch: crate::LayoutScratch,
 }
 
 impl Default for TaffyTree {
@@ -393,6 +396,10 @@ where
 
     type CustomIdent = DefaultCheapStr;
 
+    fn layout_scratch(&mut self) -> Option<&mut crate::LayoutScratch> {
+        Some(&mut self.taffy.scratch)
+    }
+
     #[inline(always)]
     fn get_core_container_style(&self, node_id: NodeId) -> Self::CoreContainerStyle<'_> {
         &self.taffy.nodes[node_id.into()].style
@@ -612,6 +619,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
             #[cfg(not(feature = "std"))]
             node_context_data: SecondaryMap::with_capacity(capacity),
             config: TaffyConfig::default(),
+            scratch: crate::LayoutScratch::default(),
         }
     }
 
