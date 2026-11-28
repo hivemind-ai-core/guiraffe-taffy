@@ -287,7 +287,7 @@ use super::common::scrollable_overflow::compute_scrollable_overflow_contribution
 use super::common::sizing_keyword::{resolve_sizing_keyword, SizingKeywordResolution};
 
 /// Per-child data that is accumulated and modified over the course of the layout algorithm
-struct BlockItem {
+pub(crate) struct BlockItem {
     /// The identifier for the associated node
     node_id: NodeId,
 
@@ -479,7 +479,22 @@ fn compute_inner(
     tree: &mut impl LayoutBlockContainer,
     node_id: NodeId,
     inputs: LayoutInput,
+    block_ctx: &mut BlockContext<'_>,
+) -> LayoutOutput {
+    let mut items = tree.layout_scratch().map_or_else(Vec::new, |scratch| scratch.block_items.take());
+    let output = compute_inner_with_items(tree, node_id, inputs, block_ctx, &mut items);
+    if let Some(scratch) = tree.layout_scratch() {
+        scratch.block_items.recycle(items);
+    }
+    output
+}
+
+fn compute_inner_with_items(
+    tree: &mut impl LayoutBlockContainer,
+    node_id: NodeId,
+    inputs: LayoutInput,
     #[allow(unused_mut)] mut block_ctx: &mut BlockContext<'_>,
+    items: &mut Vec<BlockItem>,
 ) -> LayoutOutput {
     let LayoutInput {
         known_dimensions, parent_size, available_space, run_mode, vertical_margins_are_collapsible, ..
@@ -591,12 +606,12 @@ fn compute_inner(
     drop(style);
 
     // 1. Generate items
-    let mut items = generate_item_list(tree, node_id, container_content_box_size);
+    generate_item_list(tree, node_id, container_content_box_size, items);
 
     // 2. Compute container width
     let container_outer_width = known_dimensions.width.unwrap_or_else(|| {
         let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
-        let intrinsic_width = determine_content_based_container_width(tree, &items, available_width)
+        let intrinsic_width = determine_content_based_container_width(tree, items, available_width)
             + content_box_inset.horizontal_axis_sum();
         intrinsic_width.maybe_clamp(min_size.width, max_size.width).maybe_max(Some(padding_border_size.width))
     });
@@ -641,7 +656,7 @@ fn compute_inner(
     ) = perform_final_layout_on_in_flow_children(
         tree,
         run_mode,
-        &mut items,
+        items,
         container_outer_width,
         container_percentage_resolution_height,
         content_box_inset,
@@ -877,8 +892,9 @@ fn generate_item_list(
     tree: &impl LayoutBlockContainer,
     node: NodeId,
     node_inner_size: Size<Option<f32>>,
-) -> Vec<BlockItem> {
-    tree.child_ids(node)
+    items: &mut Vec<BlockItem>,
+) {
+    items.extend(tree.child_ids(node)
         .map(|child_node_id| (child_node_id, tree.get_block_child_style(child_node_id)))
         .filter(|(_, style)| style.box_generation_mode() != BoxGenerationMode::None)
         .enumerate()
@@ -963,8 +979,7 @@ fn generate_item_list(
                 final_layout: None,
                 oof_candidates: OofCandidates::new(),
             }
-        })
-        .collect()
+        }));
 }
 
 /// Resolve the `stretch` sizing keyword for an item's height style. In the block axis the

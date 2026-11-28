@@ -171,6 +171,11 @@ pub trait TraverseTree: TraversePartialTree {}
 /// Note that this trait extends [`TraversePartialTree`] (not [`TraverseTree`]). Taffy's algorithm implementations have been designed such that they can be used for a laying out a single
 /// node that only has access to it's immediate children.
 pub trait LayoutPartialTree: TraversePartialTree {
+    /// Optionally reuse temporary layout buffers between recursive layout passes.
+    fn layout_scratch(&mut self) -> Option<&mut crate::LayoutScratch> {
+        None
+    }
+
     /// The style type representing the core container styles that all containers should have
     /// Used when laying out the root node of a tree
     type CoreContainerStyle<'a>: CoreStyle<CustomIdent = Self::CustomIdent>

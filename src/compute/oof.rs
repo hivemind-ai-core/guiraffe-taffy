@@ -358,15 +358,20 @@ pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId
     drop(style);
 
     let candidates = output.oof_candidates.take();
-    let result = compute_oof_layout_for_area(tree, node_id, candidates.as_slice(), area, direction, claims);
+    let mut hoisted = tree.layout_scratch().map_or_else(Vec::new, |scratch| scratch.hoisted_ids.take());
+    let (unclaimed, _scrollable_overflow_rect) =
+        compute_oof_layout_with_hoisted(tree, node_id, candidates.as_slice(), area, direction, claims, &mut hoisted);
     // Always record the hoisted child list (even when empty) so that lists recorded by previous
     // layout runs do not persist
     tree.clear_hoisted_children(node_id);
-    tree.add_hoisted_children(node_id, &result.hoisted);
-    output.oof_candidates = result.unclaimed;
+    tree.add_hoisted_children(node_id, &hoisted);
+    if let Some(scratch) = tree.layout_scratch() {
+        scratch.hoisted_ids.recycle(hoisted);
+    }
+    output.oof_candidates = unclaimed;
     #[cfg(feature = "content_size")]
     {
-        output.scrollable_overflow_rect = output.scrollable_overflow_rect.union(result.scrollable_overflow_rect);
+        output.scrollable_overflow_rect = output.scrollable_overflow_rect.union(_scrollable_overflow_rect);
     }
 }
 
@@ -398,9 +403,22 @@ pub fn compute_oof_layout_for_area(
     direction: Direction,
     claims: ContainingBlockClaims,
 ) -> OofLayoutResult {
-    let overflow = tree.get_core_container_style(geometry_owner).overflow();
-
     let mut hoisted = Vec::new();
+    let (unclaimed, scrollable_overflow_rect) =
+        compute_oof_layout_with_hoisted(tree, geometry_owner, candidates, area, direction, claims, &mut hoisted);
+    OofLayoutResult { hoisted, unclaimed, scrollable_overflow_rect }
+}
+
+fn compute_oof_layout_with_hoisted(
+    tree: &mut impl LayoutContainingBlock,
+    geometry_owner: NodeId,
+    candidates: &[OofCandidate],
+    area: OofPositioningArea,
+    direction: Direction,
+    claims: ContainingBlockClaims,
+    hoisted: &mut Vec<NodeId>,
+) -> (OofCandidates, Rect<f32>) {
+    let overflow = tree.get_core_container_style(geometry_owner).overflow();
     let mut unclaimed = OofCandidates::new();
     let scrollable_overflow_rect = perform_oof_layout(
         tree,
@@ -411,11 +429,11 @@ pub fn compute_oof_layout_for_area(
         direction,
         claims,
         overflow,
-        &mut hoisted,
+        hoisted,
         &mut unclaimed,
     );
 
-    OofLayoutResult { hoisted, unclaimed, scrollable_overflow_rect }
+    (unclaimed, scrollable_overflow_rect)
 }
 
 /// The result of laying out a single out-of-flow box with [`layout_oof_box`].
@@ -762,7 +780,7 @@ pub(crate) fn perform_oof_layout(
     // Split the candidate list into an initial work list of claimed candidates and the unclaimed
     // remainder. Further claimed candidates surfaced while laying out a claimed box are appended
     // to the work list (Blink-style re-sweep).
-    let mut worklist: Vec<OofCandidate> = Vec::new();
+    let mut worklist = tree.layout_scratch().map_or_else(Vec::new, |scratch| scratch.oof_work.take());
     for candidate in candidates {
         if claims.for_position(candidate.position) {
             worklist.push(*candidate);
@@ -837,6 +855,9 @@ pub(crate) fn perform_oof_layout(
         }
     }
 
+    if let Some(scratch) = tree.layout_scratch() {
+        scratch.oof_work.recycle(worklist);
+    }
     absolute_overflow_rect
 }
 

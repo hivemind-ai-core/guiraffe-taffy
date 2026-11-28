@@ -24,6 +24,9 @@
 pub(crate) mod common;
 pub(crate) mod leaf;
 pub(crate) mod oof;
+mod scratch;
+
+pub use scratch::LayoutScratch;
 
 #[cfg(feature = "block_layout")]
 pub(crate) mod block;
